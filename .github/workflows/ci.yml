@@ -12,7 +12,6 @@ env:
   # NOT inherit the runner's env automatically).
   ACCESS_TOKEN: fake
   GRAFANA_LOKI_PASSWORD: fake
-  PAPERTRAIL_ENDPOINT: "fake.example.com:1234"
 
 jobs:
   vector:
@@ -29,12 +28,10 @@ jobs:
             -v "$GITHUB_WORKSPACE":/src \
             -e ACCESS_TOKEN \
             -e GRAFANA_LOKI_PASSWORD \
-            -e PAPERTRAIL_ENDPOINT \
             timberio/vector:${{ env.VECTOR_VERSION }} \
             validate --no-environment \
               /src/vector-config/vector.toml \
-              /src/vector-config/sinks/loki.toml \
-              /src/vector-config/sinks/papertrail.toml
+              /src/vector-config/sinks/loki.toml
 
       # Unit tests pin the loki-label contract and the self-log abort.
       # Test framework injects synthetic events; no real NATS or loki required.
