@@ -11,7 +11,8 @@ See our modified [vector.toml](https://github.com/cepro/fly-log-shipper/blob/mai
 ```sh
 fly launch --config fly/fly-<org>.toml --org <org> --no-public-ips --no-deploy --name fly-log-shipper-<org>
 
-fly secrets --config fly/fly-<org>.toml set ACCESS_TOKEN=$(fly auth token)
+# Use a read-only org token, never a personal `fly auth token`:
+fly secrets --config fly/fly-<org>.toml set ACCESS_TOKEN="$(fly tokens create readonly <org> -n fly-log-shipper-<org> -x 8760h)"
 
 fly deploy --config fly/fly-<org>.toml
 fly scale --config fly/fly-<org>.toml count 1
