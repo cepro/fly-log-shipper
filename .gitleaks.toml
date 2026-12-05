@@ -1,0 +1,7 @@
+title = "fly-log-shipper secret scanning"
+
+[extend]
+useDefault = true
+
+# Keep real and historical credentials visible. Add only narrowly scoped,
+# reviewed test-fixture exceptions; never ignore entire credential files.
