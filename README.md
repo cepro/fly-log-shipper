@@ -89,3 +89,19 @@ fly secrets --config fly/fly-<org>.toml set ACCESS_TOKEN="$(fly tokens create re
 fly deploy --config fly/fly-<org>.toml
 fly scale --config fly/fly-<org>.toml count 1
 ```
+
+## Token expiry and alerting
+
+The read-only tokens are created with `-x 8760h`, so they expire after a year.
+If a token expires or is revoked, the shipper either crash-loops on a NATS
+`Authorization Violation` or keeps running and ships nothing.
+
+Grafana alerts "No logs from <org> log shipper" (simt-monitoring,
+`infra/alerts-platform_log_shipping.tf`) fire to Discord when an org has sent
+no lines to Loki for 15 minutes. To recover, set a new token with the
+`fly secrets set` command above. If the machine has stopped, start it with
+`fly machine start`.
+
+`fly-log-shipper-smop` (simtricity org) still runs upstream
+`flyio/log-shipper:v0.0.8`, not this fork. Its token was replaced on
+2026-12-06 and expires 2027-12-06.
