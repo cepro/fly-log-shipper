@@ -1,0 +1,44 @@
+# Stage 3: one schema for every app.
+#  - level: lowercase canonical value from the app; Fly's level only as fallback
+#  - debug/trace dropped unless KEEP_DEBUG=true (prod noise: kong, emnify-service)
+#  - final line is flat JSON: ts-less (Loki has it), msg, level, logger, attrs...
+[transforms.normalise]
+type = "remap"
+inputs = ["parse_json", "parse_logfmt", "parse_spring", "parse_nginx_error", "parse_access", "parse_text"]
+source = '''
+canonical = {
+  "trace": "trace", "trc": "trace",
+  "debug": "debug", "dbg": "debug",
+  "info": "info", "inf": "info", "notice": "info",
+  "warn": "warn", "warning": "warn", "wrn": "warn",
+  "error": "error", "err": "error", "crit": "error", "alert": "error",
+  "fatal": "fatal", "ftl": "fatal", "critical": "fatal", "emerg": "fatal", "panic": "fatal",
+}
+lvl = downcase(to_string(.level) ?? "")
+.level = get(canonical, [lvl]) ?? null
+if .level == null || (.level == "info" && .fly_level == "error") {
+  .level = get(canonical, [.fly_level]) ?? "info"
+}
+
+if includes(["debug", "trace"], .level) && (get_env_var("KEEP_DEBUG") ?? "") != "true" {
+  abort
+}
+
+.service_name = .fly_app_name
+.org = get_env_var("ORG") ?? "unknown"
+.msg = to_string(.msg) ?? encode_json(.msg)
+
+# Flatten app attributes to top level without clobbering the reserved keys.
+reserved = ["msg", "level", "logger", "service_name", "org", "timestamp", "log_format",
+            "fly_app_name", "fly_region", "fly_app_instance", "fly_process_group",
+            "fly_provider", "host", "fly_level", "raw", "attrs"]
+attrs = object(.attrs) ?? {}
+for_each(attrs) -> |k, v| {
+  key = if includes(reserved, k) { "attr_" + k } else { k }
+  . = set!(., [key], v)
+}
+del(.attrs)
+del(.raw)
+del(.fly_level)
+. = compact(.)
+'''

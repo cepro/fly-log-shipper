@@ -1,0 +1,58 @@
+# Spring Boot default console pattern (simt-j-myenergyservice until it emits JSON).
+[transforms.parse_spring]
+type = "remap"
+inputs = ["by_format.spring"]
+source = '''
+p = parse_regex(.raw, r'^(?P<ts>\S+)\s+(?P<level>[A-Z]+)\s+(?P<pid>\d+)\s+---\s+(?:\[(?P<spring_app>[^\]]*)\]\s+)?\[\s*(?P<thread>[^\]]*)\]\s+(?P<logger>\S+)\s*:\s?(?P<msg>.*)$') ?? {}
+.msg = string(p.msg) ?? .raw
+.level = p.level
+.logger = p.logger
+.attrs = compact({"thread": p.thread})
+'''
+
+# nginx error log (Kong).
+[transforms.parse_nginx_error]
+type = "remap"
+inputs = ["by_format.nginx_error"]
+source = '''
+p = parse_regex(.raw, r'^\S+ \S+ \[(?P<level>\w+)\] (?P<pid>\d+)#\d+: (?:\*(?P<conn>\d+) )?(?P<msg>.*)$') ?? {}
+.msg = string(p.msg) ?? .raw
+.level = if p.level == "warn" { "warn" } else if p.level == "notice" { "info" } else { p.level }
+.logger = "nginx"
+.attrs = compact({"conn": p.conn})
+'''
+
+# Common/combined access logs (Kong, PostgREST, nginx static sites).
+# Level comes from the HTTP status so 5xx shows up as an error.
+[transforms.parse_access]
+type = "remap"
+inputs = ["by_format.access"]
+source = '''
+p = parse_regex(.raw, r'^(?P<client>\S+) \S+ (?P<user>\S+) \[[^\]]+\] "(?P<method>[A-Z]+) (?P<path>\S+) [^"]*" (?P<status>\d{3}) (?P<bytes>\S+)(?: "(?P<referer>[^"]*)" "(?P<agent>[^"]*)")?') ?? {}
+status = to_int(p.status) ?? 0
+.msg = join!([string(p.method) ?? "", string(p.path) ?? "", string(p.status) ?? ""], " ")
+.level = if status >= 500 { "error" } else if status >= 400 { "warn" } else { "info" }
+.logger = "access"
+http_user = if p.user == "-" { null } else { p.user }
+.attrs = compact({
+  "http_method": p.method, "http_path": p.path, "http_status": status,
+  "http_user": http_user,
+  "user_agent": p.agent
+})
+'''
+
+# Everything else: keep the line, sniff a leading level token if there is one.
+# Matches "DEBUG: ...", "ERROR ...", zerolog/pino console "12:00:00.000 INF ...",
+# uvicorn "INFO:     ...".
+[transforms.parse_text]
+type = "remap"
+inputs = ["by_format.text"]
+source = '''
+p = parse_regex(.raw, r'^(?:[\d:.TZ-]+\s+)?\[?(?P<level>TRACE|DEBUG|INFO|WARN|WARNING|ERROR|FATAL|TRC|DBG|INF|WRN|ERR|FTL)\]?[:\s]') ?? {}
+.msg = .raw
+.level = p.level
+# Emoji status prefixes (emnify-service): a red cross is a failure.
+if .level == null && (starts_with(.msg, "❌") ?? false) { .level = "error" }
+.logger = null
+.attrs = {}
+'''

@@ -1,0 +1,72 @@
+# Stage 1: unwrap the Fly NATS envelope, drop our own logs, and pick a parser.
+# Output fields consumed downstream:
+#   .raw         the application's line (string, ANSI codes stripped)
+#   .fly_level   Fly's level (stdout/stderr or platform) - fallback only
+#   .log_format  json | logfmt | spring | nginx_error | access | text
+[transforms.fly_envelope]
+type = "remap"
+inputs = ["nats"]
+source = '''
+fly_log = object!(parse_json!(.message))
+app = to_string(fly_log.fly.app.name) ?? ""
+
+if starts_with(app, "fly-log-shipper") || app == "simt-fly-log-shipper" {
+  abort
+}
+
+raw = fly_log.message
+if !is_string(raw) { raw = encode_json(raw) }
+raw = strip_whitespace(strip_ansi_escape_codes(to_string!(raw)))
+
+. = {
+  # Use the time the app wrote the line, not the time NATS delivered it.
+  "timestamp":         parse_timestamp(to_string(fly_log.timestamp) ?? "", "%+") ?? .timestamp,
+  "raw":               raw,
+  "fly_app_name":      app,
+  "fly_region":        fly_log.fly.region,
+  "fly_app_instance":  fly_log.fly.app.instance,
+  "fly_process_group": fly_log.fly.app.process_group,
+  "fly_provider":      fly_log.event.provider,
+  "host":              fly_log.host,
+  "fly_level":         downcase(to_string(fly_log.log.level) ?? "info"),
+}
+
+# JSON always wins, so an app that moves to JSON logging needs no change here.
+# Per-app overrides are only for non-JSON apps that content sniffing gets
+# wrong; keys are fly app name prefixes. Empty today.
+overrides = {}
+format = null
+if starts_with(raw, "{") && is_object(parse_json(raw) ?? null) {
+  format = "json"
+} else {
+  for_each(overrides) -> |prefix, f| {
+    if starts_with(app, prefix) { format = f }
+  }
+}
+
+if format == null {
+  format = if match(raw, r'^time=\S+ level=\w+ ') {
+    "logfmt"
+  } else if match(raw, r'^\d{4}-\d\d-\d\dT[\d:.]+Z?\s+[A-Z]+\s+\d+ --- ') {
+    "spring"
+  } else if match(raw, r'^\d{4}/\d\d/\d\d \d\d:\d\d:\d\d \[\w+\] ') {
+    "nginx_error"
+  } else if match(raw, r'^\S+ \S+ \S+ \[[^\]]+\] "[A-Z]+ ') {
+    "access"
+  } else {
+    "text"
+  }
+}
+.log_format = format
+'''
+
+[transforms.by_format]
+type = "route"
+inputs = ["fly_envelope"]
+reroute_unmatched = false
+route.json        = '.log_format == "json"'
+route.logfmt      = '.log_format == "logfmt"'
+route.spring      = '.log_format == "spring"'
+route.nginx_error = '.log_format == "nginx_error"'
+route.access      = '.log_format == "access"'
+route.text        = '.log_format == "text"'

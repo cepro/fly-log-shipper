@@ -1,28 +1,26 @@
-[transforms.loki_json]
-  type = "remap"
-  inputs = ["log_json"]
-  source = '''
-  .level = .log.level
-  if starts_with(.message, "{") ?? false {
-    # parse json messages
-    json = object!(parse_json!(.message))
-    del(.message)
-    . |= json
-  }
-  '''
-
 [sinks.loki]
   type = "loki"
-  inputs = ["loki_json"]
+  inputs = ["normalise"]
   endpoint = "https://logs-prod-025.grafana.net"
   compression = "gzip"
   auth.strategy = "basic"
   auth.user = "1045245"
   auth.password = "${GRAFANA_LOKI_PASSWORD}"
   encoding.codec = "json"
+  out_of_order_action = "accept"
 
-  labels.fly_region = "{{fly.region}}"
-  labels.fly_app_name = "{{fly.app.name}}"
-  labels.fly_app_instance = "{{fly.app.instance}}"
-  labels.host = "{{host}}"
-  labels.level = "{{level}}"
+  # Labels = low-cardinality stream selectors only.
+  labels.service_name = "{{ service_name }}"
+  labels.fly_app_name = "{{ fly_app_name }}"
+  labels.fly_region   = "{{ fly_region }}"
+  labels.level        = "{{ level }}"
+  labels.org          = "{{ org }}"
+  remove_label_fields = true
+
+  # Per-line metadata: filterable without creating streams.
+  structured_metadata.fly_app_instance  = "{{ fly_app_instance }}"
+  structured_metadata.fly_process_group = "{{ fly_process_group }}"
+  structured_metadata.fly_provider      = "{{ fly_provider }}"
+  structured_metadata.host              = "{{ host }}"
+  structured_metadata.log_format        = "{{ log_format }}"
+  remove_structured_metadata_fields = true
