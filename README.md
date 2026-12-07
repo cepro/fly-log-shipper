@@ -85,6 +85,8 @@ fly launch --config fly/fly-<org>.toml --org <org> --no-public-ips --no-deploy -
 
 # Use a read-only org token, never a personal `fly auth token`:
 fly secrets --config fly/fly-<org>.toml set ACCESS_TOKEN="$(fly tokens create readonly <org> -n fly-log-shipper-<org> -x 8760h)"
+# Grafana Cloud access policy token with logs:write (endpoint and user are in sinks/loki.toml):
+fly secrets --config fly/fly-<org>.toml set GRAFANA_LOKI_PASSWORD=...
 
 fly deploy --config fly/fly-<org>.toml
 fly scale --config fly/fly-<org>.toml count 1
@@ -102,6 +104,11 @@ no lines to Loki for 15 minutes. To recover, set a new token with the
 `fly secrets set` command above. If the machine has stopped, start it with
 `fly machine start`.
 
-`fly-log-shipper-smop` (simtricity org) still runs upstream
-`flyio/log-shipper:v0.0.8`, not this fork. Its token was replaced on
-2026-12-06 and expires 2027-12-06.
+If `GRAFANA_LOKI_PASSWORD` is unset, the start script drops the Loki sink
+and the shipper sends nothing: check that `fly logs` shows
+`Configured sinks:` followed by `loki`.
+
+| Shipper | Org | Config | Token expires |
+|---|---|---|---|
+| `fly-log-shipper-mgf` | microgridfoundry | `fly/fly-mgf.toml` | 2027-12-05 |
+| `fly-log-shipper-smop` | simtricity | `fly/fly-smop.toml` | 2027-12-06 |
