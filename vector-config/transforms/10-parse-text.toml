@@ -30,7 +30,7 @@ inputs = ["by_format.access"]
 source = '''
 p = parse_regex(.raw, r'^(?P<client>\S+) \S+ (?P<user>\S+) \[[^\]]+\] "(?P<method>[A-Z]+) (?P<path>\S+) [^"]*" (?P<status>\d{3}) (?P<bytes>\S+)(?: "(?P<referer>[^"]*)" "(?P<agent>[^"]*)")?') ?? {}
 status = to_int(p.status) ?? 0
-.msg = join!([string(p.method) ?? "", string(p.path) ?? "", string(p.status) ?? ""], " ")
+.msg = join([string(p.method) ?? "", string(p.path) ?? "", string(p.status) ?? ""], " ")
 .level = if status >= 500 { "error" } else if status >= 400 { "warn" } else { "info" }
 .logger = "access"
 http_user = if p.user == "-" { null } else { p.user }

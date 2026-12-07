@@ -70,7 +70,7 @@ date.
 
 ```sh
 docker run --rm -v "$PWD":/src -e ACCESS_TOKEN=x -e GRAFANA_LOKI_PASSWORD=x \
-  timberio/vector:0.56.0-debian test \
+  timberio/vector:0.63.0-debian test \
   /src/vector-config/vector.toml -C /src/vector-config/transforms \
   /src/vector-config/sinks/loki.toml /src/tests/vector-tests.toml
 ```
