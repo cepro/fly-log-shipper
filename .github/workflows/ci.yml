@@ -4,7 +4,7 @@ on: push
 
 env:
   # Vector image tag - must match the FROM line in Dockerfile
-  VECTOR_VERSION: 0.56.0-debian
+  VECTOR_VERSION: 0.63.0-debian
 
   # Fake values - validate --no-environment and test don't actually connect
   # anywhere, but Vector still interpolates these at config-load time.
@@ -33,6 +33,31 @@ jobs:
               /src/vector-config/vector.toml \
               -C /src/vector-config/transforms \
               /src/vector-config/sinks/loki.toml
+
+      # Builds every component the way start-fly-log-transporter.sh starts
+      # Vector, which --no-environment skips. Off Fly the NATS address is
+      # unreachable, so that is the one error allowed. Anything else fails:
+      # an unexpanded ${VAR} (Vector 0.57+ needs
+      # --dangerously-allow-env-var-interpolation) or a sink template
+      # confinement error.
+      - name: Validate with environment
+        run: |
+          out=$(docker run --rm \
+            -v "$GITHUB_WORKSPACE":/src \
+            -e ACCESS_TOKEN \
+            -e GRAFANA_LOKI_PASSWORD \
+            timberio/vector:${{ env.VECTOR_VERSION }} \
+            validate --dangerously-allow-env-var-interpolation --skip-healthchecks \
+              /src/vector-config/vector.toml \
+              -C /src/vector-config/transforms \
+              /src/vector-config/sinks/loki.toml 2>&1) || true
+          grep -E '^(x|√)' <<<"$out" || true
+          if grep '^x ' <<<"$out" | grep -v 'Source "nats": NATS Connect Error: IO error'; then
+            echo "::error::Unexpected component error"; exit 1
+          fi
+          if grep -q 'Validated' <<<"$out"; then exit 0; fi
+          grep -q '^x Source "nats": NATS Connect Error: IO error' <<<"$out" \
+            || { echo "::error::Validation did not finish"; echo "$out" | tail -20; exit 1; }
 
       - name: Check generated tests are current
         run: |
