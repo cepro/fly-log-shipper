@@ -1,0 +1,18 @@
+# JSON lines: structlog (simt-emlite), simt-scheduler, simt-buzz (tracing),
+# Spring structured logging (logstash/ecs), ...
+# The first present of msg/message/event becomes .msg; only that key is
+# removed, so e.g. an MDC `event` marker next to `message` stays queryable.
+[transforms.parse_json]
+type = "remap"
+inputs = ["by_format.json"]
+source = '''
+obj = object!(parse_json!(.raw))
+msg_key = if obj.msg != null { "msg" } else if obj.message != null { "message" } else if obj.event != null { "event" } else { "" }
+.msg    = get(obj, [msg_key]) ?? null
+.level  = obj.level || obj.severity || obj.lvl || obj."log.level"
+.logger = obj.logger || obj.logger_name || obj.module || obj.target || obj."log.logger"
+.attrs  = compact(filter(obj) -> |k, _v| {
+  !includes([msg_key, "level", "severity", "lvl", "log.level", "logger", "logger_name",
+             "module", "target", "log.logger", "timestamp", "@timestamp", "time"], k)
+})
+'''

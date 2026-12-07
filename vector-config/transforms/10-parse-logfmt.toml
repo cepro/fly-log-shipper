@@ -1,0 +1,33 @@
+# logfmt: Go slog (hmce-vbess) and Supercronic (simt/flux scheduler, syncthing).
+# Supercronic wraps each job output line as msg="..."; when the job itself
+# printed JSON (emop / simt-emlite), unwrap it so fields become queryable.
+[transforms.parse_logfmt]
+type = "remap"
+inputs = ["by_format.logfmt"]
+source = '''
+kv = parse_logfmt(.raw) ?? {}
+msg = kv.msg
+level = kv.level
+logger = null
+attrs = filter(kv) -> |k, _v| { !includes(["msg", "level", "time"], k) }
+
+if exists(attrs."job.command") {
+  attrs.job_command = del(attrs."job.command")
+  attrs.job_position = del(attrs."job.position")
+  attrs.job_schedule = del(attrs."job.schedule")
+}
+
+inner = parse_json(to_string(msg) ?? "") ?? null
+if is_object(inner) {
+  inner = object!(inner)
+  msg    = inner.msg || inner.message || inner.event || msg
+  level  = inner.level || level
+  logger = inner.logger || inner.module
+  inner = filter(inner) -> |k, _v| { !includes(["msg", "message", "event", "level", "module", "logger", "timestamp", "time"], k) }
+  attrs = merge(attrs, inner)
+}
+.msg = msg
+.level = level
+.logger = logger
+.attrs = compact(attrs)
+'''

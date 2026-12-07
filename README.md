@@ -2,9 +2,81 @@
 
 see [README](https://github.com/superfly/fly-log-shipper) in the repository this was forked from for details.
 
-This fork adds some custom transformations to logs coming out of our fly apps to ensure all output logs are in a structured JSON format.
+This fork parses the logs of every Fly app in an org and sends them to
+Grafana Cloud Loki in one JSON schema, whatever format each app writes.
 
-See our modified [vector.toml](https://github.com/cepro/fly-log-shipper/blob/main/vector-config/vector.toml) for details.
+## Pipeline
+
+```
+nats ─▶ fly_envelope ─▶ by_format ─┬─▶ parse_json ────────┐
+                                   ├─▶ parse_logfmt ──────┤
+                                   ├─▶ parse_spring ──────┤
+                                   ├─▶ parse_nginx_error ─┼─▶ normalise ─▶ loki
+                                   ├─▶ parse_access ──────┤
+                                   └─▶ parse_text ────────┘
+```
+
+| File | Does |
+|---|---|
+| `vector-config/vector.toml` | NATS source, internal metrics, Prometheus exporter |
+| `vector-config/transforms/00-envelope.toml` | Unwraps the Fly envelope, drops the shipper's own logs, strips ANSI codes, uses the app's timestamp, picks a format |
+| `vector-config/transforms/10-parse-*.toml` | One parser per format: JSON, logfmt (slog, Supercronic, including JSON inside `msg=`), Spring console, nginx error, access log, plain text |
+| `vector-config/transforms/90-normalise.toml` | Canonical level, drops debug, adds `service_name` and `org`, flattens app fields |
+| `vector-config/sinks/loki.toml` | Labels and structured metadata |
+
+The format is detected from the line's content, so a new app needs no
+config change. JSON is checked first: an app that switches to JSON
+logging is picked up automatically. If detection gets an app wrong, add
+it to `overrides` in `00-envelope.toml`.
+
+### Output
+
+Each Loki line is flat JSON: `msg`, `level`, `logger` (when known), and the
+app's own fields at the top level. An app field that clashes with a
+reserved key is renamed `attr_<key>`.
+
+- **Labels:** `service_name` (the Fly app name), `fly_app_name`,
+  `fly_region`, `level`, `org` (the `ORG` env var).
+- **Structured metadata:** `fly_app_instance`, `host`,
+  `fly_process_group`, `fly_provider`, `log_format`.
+
+`level` is one of `trace|debug|info|warn|error|fatal` and comes from the
+app:
+
+- JSON or logfmt `level` / `severity` / `lvl`;
+- the level column of Spring and nginx lines;
+- the HTTP status of access logs (5xx is error, 4xx is warn);
+- a leading token in plain text (`DEBUG:`, `ERR`, `❌`, ...).
+
+Fly's own level is only used when the app gives none, or when Fly says
+error and the app says info.
+
+`debug` and `trace` lines are dropped. Set `KEEP_DEBUG=true` on the
+shipper to keep them.
+
+```logql
+{service_name="mediator-mgf", level="error"} | json | logger=~"simt_emlite.mediator.*"
+sum by (service_name) (count_over_time({org="microgridfoundry", level=~"error|fatal"}[5m]))
+{service_name="supabase-kong-mgf"} | json | http_status >= 500
+{service_name="mediator-mgf"} | fly_app_instance="e2862912f96248"
+```
+
+## Tests
+
+`tests/vector-tests.toml` holds one case per log shape seen in Loki. It is
+generated: add a case to `tests/gen_tests.py`, then run
+`python3 tests/gen_tests.py`. CI fails if the generated file is out of
+date.
+
+```sh
+docker run --rm -v "$PWD":/src -e ACCESS_TOKEN=x -e GRAFANA_LOKI_PASSWORD=x \
+  timberio/vector:0.56.0-debian test \
+  /src/vector-config/vector.toml -C /src/vector-config/transforms \
+  /src/vector-config/sinks/loki.toml /src/tests/vector-tests.toml
+```
+
+To debug a live shipper, run `vector tap` against the API on `:8686`.
+There is no console sink.
 
 ## Launch
 
