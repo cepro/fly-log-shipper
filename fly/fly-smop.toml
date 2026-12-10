@@ -1,0 +1,15 @@
+app = 'fly-log-shipper-smop'
+primary_region = 'lhr'
+
+[build]
+
+[env]
+  ORG = 'simtricity'
+  QUEUE = 'smop'
+
+[[vm]]
+  cpu_kind = 'shared'
+  cpus = 1
+  memory_mb = 256
+
+[[services]]
